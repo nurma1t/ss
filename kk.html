@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Muscle Lab — Интерактивный Саркомер</title>
+    <style>
+        :root {
+            --primary: #ff3366;
+            --secondary: #00d2ff;
+            --bg: #0a0a0c;
+            --glass: rgba(255, 255, 255, 0.1);
+        }
+
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: var(--bg);
+            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            color: white;
+        }
+
+        /* Интерфейс пользователя */
+        #ui-container {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            width: 320px;
+            z-index: 10;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+
+        .glass-panel {
+            background: var(--glass);
+            backdrop-filter: blur(15px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 16px;
+            padding: 20px;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+        }
+
+        h1 { margin: 0 0 10px 0; font-size: 20px; color: var(--primary); text-transform: uppercase; letter-spacing: 1px; }
+        p { margin: 0; font-size: 14px; line-height: 1.5; color: #ccc; }
+
+        /* Слайдер */
+        .control-group { margin-top: 15px; }
+        label { display: block; font-size: 12px; margin-bottom: 8px; color: #aaa; text-transform: uppercase; }
+        input[type=range] {
+            width: 100%;
+            cursor: pointer;
+            accent-color: var(--primary);
+        }
+
+        /* Информационная панель */
+        #info-panel {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            right: 20px;
+            text-align: center;
+            pointer-events: none;
+        }
+
+        .status-badge {
+            display: inline-block;
+            padding: 8px 20px;
+            background: var(--primary);
+            border-radius: 20px;
+            font-weight: bold;
+            font-size: 12px;
+            transition: all 0.3s;
+        }
+
+        /* Легенда */
+        .legend {
+            font-size: 12px;
+            margin-top: 15px;
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+        }
+        .legend-item { display: flex; align-items: center; gap: 8px; }
+        .dot { width: 10px; height: 10px; border-radius: 50%; }
+
+        /* Инструкция */
+        #hint {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            font-size: 12px;
+            color: #666;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui-container">
+        <div class="glass-panel">
+            <h1>Muscle Lab 3D</h1>
+            <p>Визуализация сокращения саркомера на молекулярном уровне.</p>
+            
+            <div class="control-group">
+                <label>Контроль сокращения (Ca²+)</label>
+                <input type="range" id="contractionSlider" min="0" max="1" step="0.001" value="0">
+            </div>
+
+            <div class="legend">
+                <div class="legend-item"><div class="dot" style="background:var(--primary)"></div> Миозин</div>
+                <div class="legend-item"><div class="dot" style="background:var(--secondary)"></div> Актин</div>
+                <div class="legend-item"><div class="dot" style="background:white"></div> Z-Диск</div>
+                <div class="legend-item"><div class="dot" style="background:#ffcc00"></div> АТФ-Головки</div>
+            </div>
+        </div>
+    </div>
+
+    <div id="info-panel">
+        <div id="status" class="status-badge">МЫШЦА РАССЛАБЛЕНА</div>
+    </div>
+
+    <div id="hint">Вращение: ЛКМ | Зум: Колесо | Панорама: ПКМ</div>
+
+    <!-- Загрузка Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/examples/js/controls/OrbitControls.js"></script>
+
+    <script>
+        // --- Настройка Сцены ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x050505);
+        scene.fog = new THREE.Fog(0x050505, 5, 25);
+
+        const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(10, 5, 12);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        document.body.appendChild(renderer.domElement);
+
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+
+        // --- Свет ---
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+        scene.add(ambientLight);
+
+        const mainLight = new THREE.PointLight(0xffffff, 150);
+        mainLight.position.set(5, 10, 5);
+        scene.add(mainLight);
+
+        // --- Геометрия и Группы ---
+        const sarcomerGroup = new THREE.Group();
+        const leftActinGroup = new THREE.Group();
+        const rightActinGroup = new THREE.Group();
+        const myosinHeads = [];
+        scene.add(sarcomerGroup);
+        sarcomerGroup.add(leftActinGroup, rightActinGroup);
+
+        // Материалы
+        const matMyosin = new THREE.MeshStandardMaterial({ color: 0xff3366, roughness: 0.4, metalness: 0.3 });
+        const matActin = new THREE.MeshStandardMaterial({ color: 0x00d2ff, roughness: 0.3 });
+        const matHead = new THREE.MeshStandardMaterial({ color: 0xffcc00 });
+        const matZDisk = new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.2 });
+
+        // Создание Z-дисков (границ)
+        const createZDisk = (x) => {
+            const geo = new THREE.TorusGeometry(2, 0.05, 16, 50);
+            const mesh = new THREE.Mesh(geo, matZDisk);
+            mesh.rotation.y = Math.PI / 2;
+            mesh.position.x = x;
+            return mesh;
+        };
+
+        const zLeft = createZDisk(0);
+        const zRight = createZDisk(0); // Относительно своих групп
+        leftActinGroup.add(zLeft);
+        rightActinGroup.add(zRight);
+        
+        leftActinGroup.position.x = -6;
+        rightActinGroup.position.x = 6;
+
+        // Создание нитей Актина (как двойных спиралей)
+        const createActinStrand = (y, z, isLeft) => {
+            const group = new THREE.Group();
+            const sphereGeo = new THREE.SphereGeometry(0.1, 8, 8);
+            for(let i = 0; i < 45; i++) {
+                const bead = new THREE.Mesh(sphereGeo, matActin);
+                bead.position.x = i * 0.15 * (isLeft ? 1 : -1);
+                bead.position.y = Math.sin(i * 0.7) * 0.1;
+                bead.position.z = Math.cos(i * 0.7) * 0.1;
+                group.add(bead);
+            }
+            group.position.set(0, y, z);
+            return group;
+        };
+
+        for(let i = 0; i < 6; i++) {
+            const angle = (i / 6) * Math.PI * 2;
+            const r = 1.2;
+            leftActinGroup.add(createActinStrand(Math.cos(angle)*r, Math.sin(angle)*r, true));
+            rightActinGroup.add(createActinStrand(Math.cos(angle)*r, Math.sin(angle)*r, false));
+        }
+
+        // Центральный Миозин
+        const myosinCore = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 8, 20), matMyosin);
+        myosinCore.rotation.z = Math.PI / 2;
+        sarcomerGroup.add(myosinCore);
+
+        // Головки миозина (Молекулярные моторы)
+        for(let i = 0; i < 80; i++) {
+            const headRoot = new THREE.Group();
+            const head = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.2, 4, 8), matHead);
+            head.position.y = 0.2;
+            headRoot.add(head);
+
+            const xPos = (Math.random() - 0.5) * 6;
+            const angle = Math.random() * Math.PI * 2;
+            headRoot.position.set(xPos, Math.cos(angle)*0.3, Math.sin(angle)*0.3);
+            headRoot.rotation.x = angle;
+            
+            sarcomerGroup.add(headRoot);
+            myosinHeads.push({ mesh: headRoot, originalX: xPos });
+        }
+
+        // --- Управление и Логика ---
+        const slider = document.getElementById('contractionSlider');
+        const statusBadge = document.getElementById('status');
+
+        function updateSimulation() {
+            const t = parseFloat(slider.value); // 0.0 to 1.0
+
+            // 1. Движение актиновых групп к центру
+            leftActinGroup.position.x = -6 + (t * 2.5);
+            rightActinGroup.position.x = 6 - (t * 2.5);
+
+            // 2. Анимация головок (наклон при тяге)
+            myosinHeads.forEach(h => {
+                const direction = h.originalX > 0 ? -1 : 1;
+                // Имитация "гребка": наклон увеличивается при контакте
+                h.mesh.rotation.z = (t * 0.8) * direction;
+            });
+
+            // 3. Эффект утолщения (Bulging)
+            const thickness = 1 + (t * 0.25);
+            sarcomerGroup.scale.set(1, thickness, thickness);
+
+            // 4. Обновление статуса
+            if(t < 0.1) {
+                statusBadge.innerText = "МЫШЦА РАССЛАБЛЕНА";
+                statusBadge.style.background = "#555";
+            } else if (t < 0.8) {
+                statusBadge.innerText = "ПРОЦЕСС СОКРАЩЕНИЯ (АКТИВАЦИЯ Ca²+)";
+                statusBadge.style.background = "#00d2ff";
+            } else {
+                statusBadge.innerText = "МАКСИМАЛЬНОЕ СОКРАЩЕНИЕ";
+                statusBadge.style.background = "#ff3366";
+            }
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            updateSimulation();
+            
+            // Плавное медленное вращение для жизни
+            sarcomerGroup.rotation.x += 0.001;
+            
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>
